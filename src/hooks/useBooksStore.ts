@@ -25,15 +25,23 @@ const WISHLIST_STORAGE_KEY = 'books_em_wishlist_v1';
 const ADMIN_SESSION_KEY = 'books_em_admin_session_v1';
 const CATALOGS_STORAGE_KEY = 'books_em_catalogs_v1';
 
-export const DEFAULT_CATALOGS: string[] = [
-  'Fantasía y Aventura',
-  'Desarrollo Personal',
-  'Thriller y Suspenso',
-  'Ciencia Ficción',
-  'Clásicos y Filosofía',
-  'Romance Juvenil',
-  'Accesorios literarios',
-];
+import rawCatalogs from '../../data/catalogs.json';
+
+export const DEFAULT_CATALOGS: string[] = Array.isArray(rawCatalogs) && rawCatalogs.length > 0
+  ? rawCatalogs
+  : [
+      'Desarrollo Personal',
+      'Negocios y ventas',
+      'Ciencia Ficción',
+      'Thriller y Suspenso',
+      'Clásicos y Filosofía',
+      'Fantasía y Aventura',
+      'Fantasía Romántica',
+      'Romance Juvenil',
+      'Dark Romance',
+      'Terror',
+      'Accesorios literarios',
+    ];
 
 /**
  * Merges incoming books with existing books while strictly preserving loaded images.
@@ -274,7 +282,8 @@ export function useBooksStore() {
     try {
       isSyncingRef.current = true;
       const res = await fetch('/api/books');
-      if (res.ok) {
+      const contentType = res.headers.get('content-type');
+      if (res.ok && contentType && contentType.includes('application/json')) {
         const serverBooks = await res.json();
         if (Array.isArray(serverBooks)) {
           setBooks((prev) => {
@@ -313,7 +322,8 @@ export function useBooksStore() {
   const fetchServerSettings = useCallback(async () => {
     try {
       const res = await fetch('/api/settings');
-      if (res.ok) {
+      const contentType = res.headers.get('content-type');
+      if (res.ok && contentType && contentType.includes('application/json')) {
         const serverSettings = await res.json();
         if (serverSettings && serverSettings.storeName) {
           setSettings((prev) => ({ ...prev, ...serverSettings }));
@@ -327,7 +337,8 @@ export function useBooksStore() {
   const fetchServerCatalogs = useCallback(async () => {
     try {
       const res = await fetch('/api/catalogs');
-      if (res.ok) {
+      const contentType = res.headers.get('content-type');
+      if (res.ok && contentType && contentType.includes('application/json')) {
         const serverCatalogs = await res.json();
         if (Array.isArray(serverCatalogs) && serverCatalogs.length > 0) {
           setCatalogs(serverCatalogs);

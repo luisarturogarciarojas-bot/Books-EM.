@@ -6,7 +6,19 @@
   "cleanUrls": true,
   "rewrites": [
     {
-      "source": "/(.*)",
+      "source": "/api/books/:path*",
+      "destination": "/api/books"
+    },
+    {
+      "source": "/api/reset",
+      "destination": "/api/books"
+    },
+    {
+      "source": "/api/upload-batch",
+      "destination": "/api/upload"
+    },
+    {
+      "source": "/((?!assets/|uploads/|api/|.*\\..*).*)",
       "destination": "/index.html"
     }
   ],
@@ -17,6 +29,15 @@
         {
           "key": "Cache-Control",
           "value": "public, max-age=31536000, immutable"
+        }
+      ]
+    },
+    {
+      "source": "/uploads/(.*)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=2592000, stale-while-revalidate=86400"
         }
       ]
     },
