@@ -72,6 +72,7 @@ interface AdminPanelProps {
   isFirebaseConnected?: boolean;
   isQuotaExceeded?: boolean;
   quotaUpgradeUrl?: string;
+  onCheckFirebaseConnection?: () => Promise<{ connected: boolean; quotaExceeded: boolean; error?: string }>;
 }
 
 export const AdminPanel: React.FC<AdminPanelProps> = ({
@@ -104,10 +105,19 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   isFirebaseConnected = true,
   isQuotaExceeded = false,
   quotaUpgradeUrl,
+  onCheckFirebaseConnection,
 }) => {
   // Bottom Bar Tabs: 'publications' | 'catalogs' | 'whatsapp' | 'store' | 'rates'
   const [activeTab, setActiveTab] = useState<AdminTab>(initialTab);
   const [viewMode, setViewMode] = useState<ViewMode>('grid');
+
+  // Firebase quota banner dismiss & check states
+  const [isQuotaDismissed, setIsQuotaDismissed] = useState(false);
+  const [isCheckingFirebase, setIsCheckingFirebase] = useState(false);
+
+  // Pagination for up to 300+ publications
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState<number>(24);
 
   useEffect(() => {
     if (initialTab) {
@@ -213,6 +223,37 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     }
     return true;
   });
+
+  // Reset pagination when search or filters change
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [inventorySearch, inventoryStatus, pageSize]);
+
+  const totalPages = Math.ceil(filteredInventory.length / pageSize) || 1;
+  const paginatedInventory = filteredInventory.slice(
+    (currentPage - 1) * pageSize,
+    currentPage * pageSize
+  );
+
+  const handleCheckFirebaseStatus = async () => {
+    if (!onCheckFirebaseConnection) return;
+    setIsCheckingFirebase(true);
+    try {
+      const res = await onCheckFirebaseConnection();
+      if (res.connected) {
+        showToast('¡Firebase conectado y sincronizado con éxito!');
+        setIsQuotaDismissed(true);
+      } else if (res.quotaExceeded) {
+        showToast('La cuota gratuita de Firestore aún no se ha restablecido. La tienda opera con total normalidad desde el servidor.');
+      } else {
+        showToast(res.error || 'Verificación finalizada');
+      }
+    } catch {
+      showToast('Error al verificar conexión con Firebase');
+    } finally {
+      setIsCheckingFirebase(false);
+    }
+  };
 
   // Inventory stats
   const availableCount = books.filter((b) => b.status === 'disponible').length;
@@ -550,10 +591,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       {/* MAIN SCROLLABLE CONTENT AREA */}
       <main className="flex-1 overflow-y-auto px-4 sm:px-6 lg:px-8 py-6 pb-32 sm:pb-28">
         {/* Banner informativo de cuota diaria de Firebase */}
-        {isQuotaExceeded && (
+        {isQuotaExceeded && !isQuotaDismissed && (
           <div className="max-w-7xl mx-auto mb-6">
-            <div className="bg-amber-50/95 border border-amber-300 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-amber-950 shadow-sm">
-              <div className="flex items-start gap-3">
+            <div className="bg-amber-50/95 border border-amber-300 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-amber-950 shadow-sm relative">
+              <div className="flex items-start gap-3 pr-8 sm:pr-0">
                 <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
                 <div>
                   <h4 className="font-bold text-sm text-amber-950">
@@ -564,15 +605,39 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   </p>
                 </div>
               </div>
-              <a
-                href={quotaUpgradeUrl || "https://console.firebase.google.com/project/gen-lang-client-0438499330/firestore/databases/ai-studio-remixbooksem-055254c5-b61f-4caa-9a9e-2de773909b0e/data"}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="shrink-0 inline-flex items-center gap-1.5 px-4 py-2 bg-amber-700 hover:bg-amber-800 text-white text-xs font-bold rounded-xl transition-all shadow-xs cursor-pointer"
-              >
-                <span>Administrar en Firebase</span>
-                <ExternalLink className="w-3.5 h-3.5" />
-              </a>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleCheckFirebaseStatus}
+                  disabled={isCheckingFirebase}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-amber-100/60 border border-amber-300 text-amber-950 text-xs font-bold rounded-xl transition-all shadow-2xs cursor-pointer disabled:opacity-60"
+                  title="Comprobar si la cuota ya se ha restablecido en Google Cloud"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 text-amber-800 ${isCheckingFirebase ? 'animate-spin' : ''}`} />
+                  <span>{isCheckingFirebase ? 'Comprobando...' : 'Comprobar Firebase'}</span>
+                </button>
+
+                <a
+                  href={quotaUpgradeUrl || "https://console.firebase.google.com/project/gen-lang-client-0438499330/firestore/databases/ai-studio-remixbooksem-055254c5-b61f-4caa-9a9e-2de773909b0e/data"}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-amber-700 hover:bg-amber-800 text-white text-xs font-bold rounded-xl transition-all shadow-xs cursor-pointer"
+                >
+                  <span>Administrar en Firebase</span>
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </a>
+
+                <button
+                  type="button"
+                  onClick={() => setIsQuotaDismissed(true)}
+                  className="absolute top-3 right-3 sm:static p-1.5 rounded-lg text-amber-700 hover:text-amber-950 hover:bg-amber-200/50 transition-colors cursor-pointer"
+                  title="Cerrar aviso"
+                  aria-label="Cerrar aviso"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
           </div>
         )}
@@ -802,7 +867,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             </div>
 
             {/* Helper guidance */}
-            <div className="flex items-center justify-between px-1 text-xs text-[#735F52]">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between px-1 text-xs text-[#735F52] gap-1">
               <p>
                 {selectedBook ? (
                   <span>
@@ -815,42 +880,93 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 )}
               </p>
               <span className="text-[11px] text-[#8C7464]">
-                Mostrando {filteredInventory.length} de {books.length} publicaciones
+                Página {currentPage} de {totalPages} • {filteredInventory.length} publicaciones encontradas ({books.length} en total)
               </span>
             </div>
 
             {/* Content: Mode 1 = Publication Cards Grid */}
             {viewMode === 'grid' && (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                {filteredInventory.length > 0 ? (
-                  filteredInventory.map((book) => (
-                    <PublicationCard
-                      key={book.id}
-                      book={book}
-                      isSelected={selectedBookId === book.id}
-                      currencySymbol={settings.currencySymbol}
-                      bcvRates={bcvRates}
-                      onSelect={(b) => setSelectedBookId(b.id)}
-                      onEdit={handleOpenEditModal}
-                      onDelete={(b) => setBookToDelete(b)}
-                      onToggleFeatured={onToggleFeatured}
-                      onUpdateStatus={onUpdateBookStatus}
-                    />
-                  ))
-                ) : (
-                  <div className="col-span-full bg-white rounded-2xl border border-[#E8DFD0] p-10 text-center space-y-3">
-                    <p className="text-[#8C7464] text-sm">
-                      No se encontraron publicaciones con los filtros seleccionados.
-                    </p>
-                    <button
-                      onClick={() => {
-                        setInventorySearch('');
-                        setInventoryStatus('all');
-                      }}
-                      className="px-4 py-2 bg-[#FAF7F2] border border-[#E5DACB] rounded-xl text-xs font-bold text-[#5C3218] hover:bg-[#EFE8DF] cursor-pointer"
-                    >
-                      Restablecer filtros
-                    </button>
+              <div className="space-y-4">
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {paginatedInventory.length > 0 ? (
+                    paginatedInventory.map((book) => (
+                      <PublicationCard
+                        key={book.id}
+                        book={book}
+                        isSelected={selectedBookId === book.id}
+                        currencySymbol={settings.currencySymbol}
+                        bcvRates={bcvRates}
+                        onSelect={(b) => setSelectedBookId(b.id)}
+                        onEdit={handleOpenEditModal}
+                        onDelete={(b) => setBookToDelete(b)}
+                        onToggleFeatured={onToggleFeatured}
+                        onUpdateStatus={onUpdateBookStatus}
+                      />
+                    ))
+                  ) : (
+                    <div className="col-span-full bg-white rounded-2xl border border-[#E8DFD0] p-10 text-center space-y-3">
+                      <p className="text-[#8C7464] text-sm">
+                        No se encontraron publicaciones con los filtros seleccionados.
+                      </p>
+                      <button
+                        onClick={() => {
+                          setInventorySearch('');
+                          setInventoryStatus('all');
+                        }}
+                        className="px-4 py-2 bg-[#FAF7F2] border border-[#E5DACB] rounded-xl text-xs font-bold text-[#5C3218] hover:bg-[#EFE8DF] cursor-pointer"
+                      >
+                        Restablecer filtros
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {/* Pagination Controls */}
+                {totalPages > 1 && (
+                  <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-4 border-t border-[#E8DFD0] text-xs">
+                    <div className="flex items-center gap-2 text-[#735F52]">
+                      <span>
+                        Mostrando <strong>{(currentPage - 1) * pageSize + 1}</strong> - <strong>{Math.min(currentPage * pageSize, filteredInventory.length)}</strong> de <strong>{filteredInventory.length}</strong> publicaciones
+                      </span>
+                      <span className="text-[#BDB0A4]">•</span>
+                      <div className="flex items-center gap-1.5">
+                        <label className="text-[#8C7464]">Por página:</label>
+                        <select
+                          value={pageSize}
+                          onChange={(e) => setPageSize(Number(e.target.value))}
+                          className="bg-white border border-[#E5DACB] rounded-lg px-2 py-1 text-xs font-semibold text-[#5C3218] cursor-pointer"
+                        >
+                          <option value={24}>24</option>
+                          <option value={48}>48</option>
+                          <option value={96}>96</option>
+                          <option value={300}>300 (Todas)</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={currentPage <= 1}
+                        onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                        className="px-3 py-1.5 rounded-lg border border-[#E5DACB] bg-white hover:bg-[#FAF7F2] text-[#5C3218] font-bold disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                      >
+                        Anterior
+                      </button>
+
+                      <span className="px-2 font-bold text-[#5C3218]">
+                        {currentPage} / {totalPages}
+                      </span>
+
+                      <button
+                        type="button"
+                        disabled={currentPage >= totalPages}
+                        onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                        className="px-3 py-1.5 rounded-lg border border-[#E5DACB] bg-white hover:bg-[#FAF7F2] text-[#5C3218] font-bold disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                      >
+                        Siguiente
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>
@@ -858,130 +974,167 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
             {/* Content: Mode 2 = Table View */}
             {viewMode === 'table' && (
-              <div className="bg-white rounded-2xl border border-[#E8DFD0] shadow-xs overflow-hidden">
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs sm:text-sm border-collapse">
-                    <thead>
-                      <tr className="bg-[#FAF7F2] border-b border-[#E8DFD0] text-[#735F52] uppercase text-[11px] font-bold tracking-wider">
-                        <th className="py-3.5 px-4">Publicación</th>
-                        <th className="py-3.5 px-4">Género</th>
-                        <th className="py-3.5 px-4">Precio</th>
-                        <th className="py-3.5 px-4">Estado</th>
-                        <th className="py-3.5 px-4 text-center">Destacado</th>
-                        <th className="py-3.5 px-4 text-right">Acciones</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[#F2ECE4]">
-                      {filteredInventory.length > 0 ? (
-                        filteredInventory.map((book) => {
-                          const statusDetails = getStatusDetails(book.status);
-                          const isSelected = selectedBookId === book.id;
-                          return (
-                            <tr
-                              key={book.id}
-                              onClick={() => setSelectedBookId(book.id)}
-                              className={`transition-colors cursor-pointer ${
-                                isSelected ? 'bg-[#F7F2EB] font-medium' : 'hover:bg-[#FCFAF7]'
-                              }`}
-                            >
-                              <td className="py-3 px-4">
-                                <div className="flex items-center gap-3">
-                                  <img
-                                    src={book.coverUrl}
-                                    alt={book.title}
-                                    referrerPolicy="no-referrer"
-                                    className="w-9 h-12 object-cover rounded shadow-xs shrink-0 bg-[#EFE8DF]"
-                                  />
-                                  <div>
-                                    <span className="font-serif-title font-bold text-[#2D241E] block line-clamp-1">
-                                      {book.title}
-                                    </span>
-                                    <span className="text-xs text-[#735F52] block line-clamp-1">
-                                      {book.author}
-                                    </span>
-                                  </div>
-                                </div>
-                              </td>
-
-                              <td className="py-3 px-4 text-[#5A483E]">
-                                <span className="px-2 py-0.5 rounded bg-[#FAF7F2] border border-[#E8DFC8] text-xs">
-                                  {book.genre}
-                                </span>
-                              </td>
-
-                              <td className="py-3 px-4 text-[#5C3218]">
-                                <div className="font-bold">
-                                  {formatPrice(book.price, settings.currencySymbol, book.currency || 'USD')}
-                                </div>
-                                {bcvRates && (book.currency || 'USD') !== 'VES' && (
-                                  <div className="text-[10px] text-[#735F52] font-medium">
-                                    ≈ {calculateBcvBreakdown(book.price, book.currency || 'USD', bcvRates).bolivaresFormatted}
-                                  </div>
-                                )}
-                              </td>
-
-                              <td className="py-3 px-4" onClick={(e) => e.stopPropagation()}>
-                                <select
-                                  value={book.status}
-                                  onChange={(e) =>
-                                    onUpdateBookStatus(book.id, e.target.value as BookStatus)
-                                  }
-                                  className={`text-xs font-semibold py-1 px-2 rounded-lg border focus:outline-none cursor-pointer ${statusDetails.badgeBg}`}
-                                >
-                                  <option value="disponible">🟢 Disponible</option>
-                                  <option value="bajo_pedido">🟡 Bajo Pedido</option>
-                                  <option value="agotado">⚪ Agotado</option>
-                                </select>
-                              </td>
-
-                              <td className="py-3 px-4 text-center" onClick={(e) => e.stopPropagation()}>
-                                <button
-                                  onClick={() => onToggleFeatured(book.id)}
-                                  title={book.featured ? 'Quitar de destacados' : 'Marcar como destacado'}
-                                  className="p-1 rounded-lg hover:bg-[#FAF7F2] transition-colors cursor-pointer"
-                                >
-                                  <Star
-                                    className={`w-4 h-4 ${
-                                      book.featured
-                                        ? 'fill-amber-400 text-amber-500'
-                                        : 'text-[#D4C3B3]'
-                                    }`}
-                                  />
-                                </button>
-                              </td>
-
-                              <td className="py-3 px-4 text-right" onClick={(e) => e.stopPropagation()}>
-                                <div className="flex items-center justify-end gap-1.5">
-                                  <button
-                                    onClick={() => handleOpenEditModal(book)}
-                                    className="px-2.5 py-1 text-xs font-bold text-[#5C3218] bg-[#FAF7F2] hover:bg-[#EFE8DF] border border-[#E8DFC8] rounded-lg transition-colors inline-flex items-center gap-1 cursor-pointer"
-                                    title="Modificar publicación"
-                                  >
-                                    <Edit2 className="w-3.5 h-3.5" />
-                                    <span>Modificar</span>
-                                  </button>
-                                  <button
-                                    onClick={() => setBookToDelete(book)}
-                                    className="p-1 text-[#A89484] hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
-                                    title="Eliminar publicación"
-                                  >
-                                    <Trash2 className="w-4 h-4" />
-                                  </button>
-                                </div>
-                              </td>
-                            </tr>
-                          );
-                        })
-                      ) : (
-                        <tr>
-                          <td colSpan={6} className="py-8 text-center text-[#8C7464]">
-                            No se encontraron libros con los filtros actuales.
-                          </td>
+              <div className="space-y-4">
+                <div className="bg-white rounded-2xl border border-[#E8DFD0] shadow-xs overflow-hidden">
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs sm:text-sm border-collapse">
+                      <thead>
+                        <tr className="bg-[#FAF7F2] border-b border-[#E8DFD0] text-[#735F52] uppercase text-[11px] font-bold tracking-wider">
+                          <th className="py-3.5 px-4">Publicación</th>
+                          <th className="py-3.5 px-4">Género</th>
+                          <th className="py-3.5 px-4">Precio</th>
+                          <th className="py-3.5 px-4">Estado</th>
+                          <th className="py-3.5 px-4 text-center">Destacado</th>
+                          <th className="py-3.5 px-4 text-right">Acciones</th>
                         </tr>
-                      )}
-                    </tbody>
-                  </table>
+                      </thead>
+                      <tbody className="divide-y divide-[#F2ECE4]">
+                        {paginatedInventory.length > 0 ? (
+                          paginatedInventory.map((book) => {
+                            const statusDetails = getStatusDetails(book.status);
+                            const isSelected = selectedBookId === book.id;
+                            return (
+                              <tr
+                                key={book.id}
+                                onClick={() => setSelectedBookId(book.id)}
+                                className={`transition-colors cursor-pointer ${
+                                  isSelected ? 'bg-[#F7F2EB] font-medium' : 'hover:bg-[#FCFAF7]'
+                                }`}
+                              >
+                                <td className="py-3 px-4">
+                                  <div className="flex items-center gap-3">
+                                    <img
+                                      src={book.coverUrl}
+                                      alt={book.title}
+                                      referrerPolicy="no-referrer"
+                                      className="w-9 h-12 object-cover rounded shadow-xs shrink-0 bg-[#EFE8DF]"
+                                    />
+                                    <div>
+                                      <span className="font-serif-title font-bold text-[#2D241E] block line-clamp-1">
+                                        {book.title}
+                                      </span>
+                                      <span className="text-xs text-[#735F52] block line-clamp-1">
+                                        {book.author}
+                                      </span>
+                                    </div>
+                                  </div>
+                                </td>
+
+                                <td className="py-3 px-4 text-[#5A483E]">
+                                  <span className="px-2 py-0.5 rounded bg-[#FAF7F2] border border-[#E8DFC8] text-xs">
+                                    {book.genre}
+                                  </span>
+                                </td>
+
+                                <td className="py-3 px-4 text-[#5C3218]">
+                                  <div className="font-bold">
+                                    {formatPrice(book.price, settings.currencySymbol, book.currency || 'USD')}
+                                  </div>
+                                  {bcvRates && (book.currency || 'USD') !== 'VES' && (
+                                    <div className="text-[10px] text-[#735F52] font-medium">
+                                      ≈ {calculateBcvBreakdown(book.price, book.currency || 'USD', bcvRates).bolivaresFormatted}
+                                    </div>
+                                  )}
+                                </td>
+
+                                <td className="py-3 px-4" onClick={(e) => e.stopPropagation()}>
+                                  <select
+                                    value={book.status}
+                                    onChange={(e) =>
+                                      onUpdateBookStatus(book.id, e.target.value as BookStatus)
+                                    }
+                                    className={`text-xs font-semibold py-1 px-2 rounded-lg border focus:outline-none cursor-pointer ${statusDetails.badgeBg}`}
+                                  >
+                                    <option value="disponible">🟢 Disponible</option>
+                                    <option value="bajo_pedido">🟡 Bajo Pedido</option>
+                                    <option value="agotado">⚪ Agotado</option>
+                                  </select>
+                                </td>
+
+                                <td className="py-3 px-4 text-center" onClick={(e) => e.stopPropagation()}>
+                                  <button
+                                    onClick={() => onToggleFeatured(book.id)}
+                                    title={book.featured ? 'Quitar de destacados' : 'Marcar como destacado'}
+                                    className="p-1 rounded-lg hover:bg-[#FAF7F2] transition-colors cursor-pointer"
+                                  >
+                                    <Star
+                                      className={`w-4 h-4 ${
+                                        book.featured
+                                          ? 'fill-amber-400 text-amber-500'
+                                          : 'text-[#D4C3B3]'
+                                      }`}
+                                    />
+                                  </button>
+                                </td>
+
+                                <td className="py-3 px-4 text-right" onClick={(e) => e.stopPropagation()}>
+                                  <div className="flex items-center justify-end gap-1.5">
+                                    <button
+                                      onClick={() => handleOpenEditModal(book)}
+                                      className="px-2.5 py-1 text-xs font-bold text-[#5C3218] bg-[#FAF7F2] hover:bg-[#EFE8DF] border border-[#E8DFC8] rounded-lg transition-colors inline-flex items-center gap-1 cursor-pointer"
+                                      title="Modificar publicación"
+                                    >
+                                      <Edit2 className="w-3.5 h-3.5" />
+                                      <span>Modificar</span>
+                                    </button>
+                                    <button
+                                      onClick={() => setBookToDelete(book)}
+                                      className="p-1 text-[#A89484] hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+                                      title="Eliminar publicación"
+                                    >
+                                      <Trash2 className="w-4 h-4" />
+                                    </button>
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })
+                        ) : (
+                          <tr>
+                            <td colSpan={6} className="py-8 text-center text-[#8C7464]">
+                              No se encontraron libros con los filtros actuales.
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
+
+                {/* Pagination Controls for Table View */}
+                {totalPages > 1 && (
+                  <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-3 text-xs">
+                    <div className="flex items-center gap-2 text-[#735F52]">
+                      <span>
+                        Mostrando <strong>{(currentPage - 1) * pageSize + 1}</strong> - <strong>{Math.min(currentPage * pageSize, filteredInventory.length)}</strong> de <strong>{filteredInventory.length}</strong> publicaciones
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={currentPage <= 1}
+                        onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                        className="px-3 py-1.5 rounded-lg border border-[#E5DACB] bg-white hover:bg-[#FAF7F2] text-[#5C3218] font-bold disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                      >
+                        Anterior
+                      </button>
+
+                      <span className="px-2 font-bold text-[#5C3218]">
+                        {currentPage} / {totalPages}
+                      </span>
+
+                      <button
+                        type="button"
+                        disabled={currentPage >= totalPages}
+                        onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                        className="px-3 py-1.5 rounded-lg border border-[#E5DACB] bg-white hover:bg-[#FAF7F2] text-[#5C3218] font-bold disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                      >
+                        Siguiente
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
               </>

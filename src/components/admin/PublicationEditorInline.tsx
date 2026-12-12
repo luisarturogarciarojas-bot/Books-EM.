@@ -22,10 +22,10 @@ import {
   ArrowUpDown,
   RefreshCw,
 } from 'lucide-react';
-import { Book, BookStatus, CurrencyCode } from '../../types';
-import { formatPrice, getStatusDetails, compressImageFile, uploadImageToServer, FALLBACK_BOOK_COVER } from '../../utils/helpers';
+import { formatPrice, getStatusDetails, compressImageFile, uploadImageToServer, uploadImagesBatch, FALLBACK_BOOK_COVER } from '../../utils/helpers';
 import { BcvRates, calculateBcvBreakdown, getCurrencySymbol } from '../../services/bcvRates';
 import { PRESET_COVER_SUGGESTIONS } from '../../data/initialData';
+import { Book, BookStatus, CurrencyCode } from '../../types';
 
 interface PublicationEditorInlineProps {
   bookToEdit: Book | null;
@@ -78,6 +78,7 @@ export const PublicationEditorInline: React.FC<PublicationEditorInlineProps> = (
   const [activePreviewIndex, setActivePreviewIndex] = useState(0);
   const [isHoveringPreview, setIsHoveringPreview] = useState(false);
   const [isCompressing, setIsCompressing] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<{ current: number; total: number } | null>(null);
 
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
@@ -126,6 +127,7 @@ export const PublicationEditorInline: React.FC<PublicationEditorInlineProps> = (
     setActivePreviewIndex(0);
     setShowPresetGallery(false);
     setReplacingImageIndex(null);
+    setUploadProgress(null);
   }, [bookToEdit]);
 
   // Rotate images in preview every 5 seconds (pauses when admin hovers to inspect)
@@ -137,7 +139,7 @@ export const PublicationEditorInline: React.FC<PublicationEditorInlineProps> = (
     return () => clearInterval(timer);
   }, [images.length, isHoveringPreview]);
 
-  // Handle multiple local image files upload with canvas compression
+  // Handle multiple local image files upload with canvas compression and server persistence (supporting up to 40 photos)
   const handleFilesUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const fileList = e.target.files;
     if (!fileList || fileList.length === 0) return;
@@ -155,26 +157,27 @@ export const PublicationEditorInline: React.FC<PublicationEditorInlineProps> = (
     if (validFiles.length === 0) return;
 
     setIsCompressing(true);
+    setUploadProgress({ current: 0, total: validFiles.length });
     setErrorMessage('');
 
     try {
-      const uploadResults = await Promise.all(
-        validFiles.map((file, idx) => uploadImageToServer(file, `libro_${idx + 1}`))
+      const uploadResults = await uploadImagesBatch(
+        validFiles,
+        'libro',
+        (current, total) => setUploadProgress({ current, total })
       );
 
       const validUrls = uploadResults.filter((url): url is string => Boolean(url && url.length > 0));
 
       if (validUrls.length > 0) {
-        setImages((prev) => {
-          const combined = [...prev, ...validUrls];
-          return combined.slice(0, 12); // up to 12 images
-        });
+        setImages((prev) => [...prev, ...validUrls]);
       }
     } catch (err) {
       console.error('Error al subir y optimizar fotos:', err);
       setErrorMessage('Hubo un inconveniente al procesar y subir las imágenes.');
     } finally {
       setIsCompressing(false);
+      setUploadProgress(null);
       if (fileInputRef.current) fileInputRef.current.value = '';
     }
   };
@@ -739,8 +742,12 @@ export const PublicationEditorInline: React.FC<PublicationEditorInlineProps> = (
                   >
                     {isCompressing ? (
                       <>
-                        <span className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                        <span>Optimizando...</span>
+                        <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                        <span>
+                          {uploadProgress
+                            ? `Subiendo ${uploadProgress.current} de ${uploadProgress.total}...`
+                            : 'Procesando...'}
+                        </span>
                       </>
                     ) : (
                       <>
@@ -916,7 +923,7 @@ export const PublicationEditorInline: React.FC<PublicationEditorInlineProps> = (
                     })}
 
                     {/* "+ Añadir más" slot card */}
-                    {images.length < 12 && (
+                    {images.length < 40 && (
                       <button
                         type="button"
                         onClick={() => fileInputRef.current?.click()}
@@ -929,7 +936,7 @@ export const PublicationEditorInline: React.FC<PublicationEditorInlineProps> = (
                           Añadir más fotos
                         </span>
                         <span className="text-[9px] text-[#8C7464] mt-0.5">
-                          {images.length < 6 ? `(${6 - images.length} más para 6)` : 'Hasta 12 fotos'}
+                          {images.length < 6 ? `(${6 - images.length} más para 6)` : 'Hasta 40 fotos'}
                         </span>
                       </button>
                     )}

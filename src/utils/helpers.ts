@@ -163,116 +163,142 @@ export const FALLBACK_BOOK_COVER =
 
 /**
  * High-performance browser canvas compression for uploaded images.
- * Downscales images to ideal mobile/retina dimensions (max 720x960) with 0.72 quality,
- * reducing 3MB-10MB camera files down to ~20KB-40KB.
- * This guarantees ultra-fast cross-device real-time sync in Firestore without hitting document size limits.
+ * Downscales images to ideal mobile/retina dimensions (max 800x1100) with 0.75 quality,
+ * reducing 3MB-15MB camera files down to ~25KB-50KB WebP.
+ * Uses object URLs to prevent RAM exhaustion when handling dozens of photos on mobile.
  */
 export async function compressImageFile(
   file: File,
-  maxWidth = 720,
-  maxHeight = 960,
-  quality = 0.72
+  maxWidth = 800,
+  maxHeight = 1100,
+  quality = 0.75
 ): Promise<string> {
-  return new Promise((resolve, reject) => {
+  return new Promise((resolve) => {
     // If it's an SVG, read directly as data URL without rasterizing
     if (file.type === 'image/svg+xml') {
       const reader = new FileReader();
       reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
-      reader.onerror = reject;
+      reader.onerror = () => resolve('');
       reader.readAsDataURL(file);
       return;
     }
 
-    const reader = new FileReader();
-    reader.onload = (readerEvent) => {
-      const img = new Image();
-      img.onload = () => {
-        let width = img.naturalWidth || img.width;
-        let height = img.naturalHeight || img.height;
+    const objectUrl = URL.createObjectURL(file);
+    const img = new Image();
 
-        if (width > maxWidth || height > maxHeight) {
-          const ratio = Math.min(maxWidth / width, maxHeight / height);
-          width = Math.round(width * ratio);
-          height = Math.round(height * ratio);
-        }
+    img.onload = () => {
+      URL.revokeObjectURL(objectUrl);
+      let width = img.naturalWidth || img.width || 800;
+      let height = img.naturalHeight || img.height || 1100;
 
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.max(1, width);
-        canvas.height = Math.max(1, height);
-        const ctx = canvas.getContext('2d');
+      if (width > maxWidth || height > maxHeight) {
+        const ratio = Math.min(maxWidth / width, maxHeight / height);
+        width = Math.round(width * ratio);
+        height = Math.round(height * ratio);
+      }
 
-        if (!ctx) {
-          resolve(typeof readerEvent.target?.result === 'string' ? readerEvent.target.result : '');
-          return;
-        }
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, width);
+      canvas.height = Math.max(1, height);
+      const ctx = canvas.getContext('2d');
 
-        ctx.imageSmoothingEnabled = true;
-        ctx.imageSmoothingQuality = 'high';
-        ctx.drawImage(img, 0, 0, width, height);
+      if (!ctx) {
+        resolve('');
+        return;
+      }
 
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(img, 0, 0, width, height);
+
+      try {
+        let compressed = '';
         try {
-          // Prefer WebP for optimal compression, fallback to JPEG
-          let compressed = '';
-          try {
-            compressed = canvas.toDataURL('image/webp', quality);
-          } catch {
-            compressed = '';
-          }
-          if (!compressed || !compressed.startsWith('data:image/webp')) {
-            compressed = canvas.toDataURL('image/jpeg', quality);
-          }
-          resolve(compressed);
+          compressed = canvas.toDataURL('image/webp', quality);
         } catch {
-          resolve(typeof readerEvent.target?.result === 'string' ? readerEvent.target.result : '');
+          compressed = '';
         }
-      };
-
-      img.onerror = () => {
-        resolve(typeof readerEvent.target?.result === 'string' ? readerEvent.target.result : '');
-      };
-
-      img.src = typeof readerEvent.target?.result === 'string' ? readerEvent.target.result : '';
+        if (!compressed || !compressed.startsWith('data:image/webp')) {
+          compressed = canvas.toDataURL('image/jpeg', quality);
+        }
+        resolve(compressed);
+      } catch {
+        resolve('');
+      }
     };
 
-    reader.onerror = reject;
-    reader.readAsDataURL(file);
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      resolve('');
+    };
+
+    img.src = objectUrl;
   });
 }
 
 /**
- * Prepares an uploaded image so it is immediately accessible to all users and devices
- * across all platforms (iOS, Android, Web, PC) without relying on ephemeral container disks.
- * Returns a compact, self-contained data URL that stores safely in Firestore.
+ * Prepares and saves an uploaded image directly to persistent server storage.
+ * Returns the clean, lightweight public URL (e.g. '/uploads/foto_xxx.webp')
+ * ensuring that documents in Firestore and local storage are minimal (~40 bytes)
+ * rather than megabytes of base64 data.
  */
 export async function uploadImageToServer(file: File, prefix = 'foto'): Promise<string> {
-  // Compress client-side first for lightweight real-time multiplatform sync (~20-40KB)
-  const compressedDataUrl = await compressImageFile(file, 720, 960, 0.72);
+  // 1. Efficient client-side optimization
+  const compressedDataUrl = await compressImageFile(file, 800, 1100, 0.75);
   if (!compressedDataUrl) {
     return '';
   }
 
-  // Also best-effort backup to server if available
-  fetch('/api/upload', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      dataUrl: compressedDataUrl,
-      filename: file.name ? `${prefix}_${file.name}` : prefix,
-    }),
-  }).catch(() => {});
+  // 2. Persist to Express server filesystem
+  try {
+    const res = await fetch('/api/upload', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        dataUrl: compressedDataUrl,
+        filename: file.name ? `${prefix}_${file.name}` : prefix,
+      }),
+    });
 
-  // Returning the self-contained compressed image guarantees it loads on ANY other device
+    if (res.ok) {
+      const data = await res.json();
+      if (data && typeof data.url === 'string' && data.url.length > 0) {
+        return data.url;
+      }
+    }
+  } catch (err) {
+    console.warn('[uploadImageToServer] Fallback to client dataUrl because server upload failed:', err);
+  }
+
+  // Fallback to dataUrl only if server is temporarily unreachable
   return compressedDataUrl;
 }
 
 /**
- * Uploads multiple images in parallel.
+ * Uploads multiple images sequentially to avoid mobile browser memory spikes
+ * and provide continuous progress updates (e.g., 40 images without crash).
  */
-export async function uploadImagesBatch(files: File[], prefix = 'foto'): Promise<string[]> {
-  const results = await Promise.all(
-    files.map((file, idx) => uploadImageToServer(file, `${prefix}_${idx + 1}`))
-  );
-  return results.filter(Boolean);
+export async function uploadImagesBatch(
+  files: File[],
+  prefix = 'foto',
+  onProgress?: (current: number, total: number) => void
+): Promise<string[]> {
+  const results: string[] = [];
+  const total = files.length;
+
+  for (let idx = 0; idx < total; idx++) {
+    onProgress?.(idx + 1, total);
+    try {
+      const url = await uploadImageToServer(files[idx], `${prefix}_${idx + 1}`);
+      if (url) {
+        results.push(url);
+      }
+    } catch (err) {
+      console.error(`[uploadImagesBatch] Error subiendo imagen ${idx + 1}/${total}:`, err);
+    }
+  }
+
+  return results;
 }
 
 

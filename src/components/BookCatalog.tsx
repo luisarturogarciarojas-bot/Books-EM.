@@ -44,6 +44,12 @@ export const BookCatalog: React.FC<BookCatalogProps> = ({
   const [featuredOnly, setFeaturedOnly] = useState<boolean>(false);
   const [sortBy, setSortBy] = useState<SortOption>('featured');
   const [mobileFilterOpen, setMobileFilterOpen] = useState<boolean>(false);
+  const [visibleCount, setVisibleCount] = useState<number>(24);
+
+  // Reset visible count when filters or search change
+  React.useEffect(() => {
+    setVisibleCount(24);
+  }, [searchQuery, selectedGenre, selectedAuthor, selectedStatus, featuredOnly, sortBy]);
 
   // Derive unique genres and configured catalogs
   const allGenres = useMemo(() => {
@@ -369,23 +375,43 @@ export const BookCatalog: React.FC<BookCatalogProps> = ({
 
       {/* Books Grid */}
       {filteredBooks.length > 0 ? (
-        <div
-          id="books-grid-container"
-          className="grid grid-cols-2 gap-3.5 sm:gap-6 md:gap-8 max-w-5xl mx-auto"
-        >
-          {filteredBooks.map((book) => (
-            <BookCard
-              key={book.id}
-              book={book}
-              settings={safeSettings}
-              bcvRates={bcvRates}
-              isWishlisted={wishlistIds.includes(book.id)}
-              onToggleWishlist={onToggleWishlist}
-              onSelectBook={onSelectBook}
-              isAdminLoggedIn={isAdminLoggedIn}
-              onEditBook={onEditBook}
-            />
-          ))}
+        <div className="space-y-8">
+          <div
+            id="books-grid-container"
+            className="grid grid-cols-2 gap-3.5 sm:gap-6 md:gap-8 max-w-5xl mx-auto"
+          >
+            {filteredBooks.slice(0, visibleCount).map((book) => (
+              <BookCard
+                key={book.id}
+                book={book}
+                settings={safeSettings}
+                bcvRates={bcvRates}
+                isWishlisted={wishlistIds.includes(book.id)}
+                onToggleWishlist={onToggleWishlist}
+                onSelectBook={onSelectBook}
+                isAdminLoggedIn={isAdminLoggedIn}
+                onEditBook={onEditBook}
+              />
+            ))}
+          </div>
+
+          {/* Progressive Loading "Cargar más" Button for catalogs up to 300 books */}
+          {visibleCount < filteredBooks.length && (
+            <div className="mt-8 text-center space-y-2">
+              <button
+                type="button"
+                id="catalog-load-more-btn"
+                onClick={() => setVisibleCount((prev) => prev + 24)}
+                className="inline-flex items-center gap-2 bg-[#5C3218] hover:bg-[#472611] text-white px-7 py-3 rounded-2xl text-xs sm:text-sm font-bold shadow-sm transition-all cursor-pointer hover:shadow-md active:scale-98"
+              >
+                <BookOpen className="w-4 h-4" />
+                <span>Cargar más libros ({filteredBooks.length - visibleCount} restantes)</span>
+              </button>
+              <p className="text-[11px] text-[#8C7464]">
+                Mostrando {Math.min(visibleCount, filteredBooks.length)} de {filteredBooks.length} publicaciones
+              </p>
+            </div>
+          )}
         </div>
       ) : (
         /* Empty State */

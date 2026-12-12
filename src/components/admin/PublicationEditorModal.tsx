@@ -21,10 +21,10 @@ import {
   ExternalLink,
   RefreshCw,
 } from 'lucide-react';
-import { Book, BookStatus, CurrencyCode } from '../../types';
-import { formatPrice, getStatusDetails, compressImageFile, uploadImageToServer, FALLBACK_BOOK_COVER } from '../../utils/helpers';
+import { formatPrice, getStatusDetails, compressImageFile, uploadImageToServer, uploadImagesBatch, FALLBACK_BOOK_COVER } from '../../utils/helpers';
 import { BcvRates, calculateBcvBreakdown, getCurrencySymbol } from '../../services/bcvRates';
 import { PRESET_COVER_SUGGESTIONS } from '../../data/initialData';
+import { Book, BookStatus, CurrencyCode } from '../../types';
 
 interface PublicationEditorModalProps {
   isOpen: boolean;
@@ -79,6 +79,7 @@ export const PublicationEditorModal: React.FC<PublicationEditorModalProps> = ({
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
   const [isCompressing, setIsCompressing] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<{ current: number; total: number } | null>(null);
   const [activePreviewIndex, setActivePreviewIndex] = useState(0);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -135,11 +136,12 @@ export const PublicationEditorModal: React.FC<PublicationEditorModalProps> = ({
     setActivePreviewIndex(0);
     setShowPresetGallery(false);
     setReplacingImageIndex(null);
+    setUploadProgress(null);
   }, [bookToEdit, isOpen]);
 
   if (!isOpen) return null;
 
-  // Handle local file uploads with compression
+  // Handle local file uploads with sequential compression & server persistence (supporting up to 40 photos)
   const handleFilesUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const fileList = e.target.files;
     if (!fileList || fileList.length === 0) return;
@@ -157,14 +159,19 @@ export const PublicationEditorModal: React.FC<PublicationEditorModalProps> = ({
     if (validFiles.length === 0) return;
 
     setIsCompressing(true);
+    setUploadProgress({ current: 0, total: validFiles.length });
     setErrorMessage('');
 
     try {
-      const uploadResults = await Promise.all(
-        validFiles.map((file, idx) => uploadImageToServer(file, `libro_${idx + 1}`))
+      const uploadResults = await uploadImagesBatch(
+        validFiles,
+        'libro',
+        (current, total) => setUploadProgress({ current, total })
       );
       const validUrls = uploadResults.filter((url): url is string => Boolean(url && url.length > 0));
-      setImages((prev) => [...prev, ...validUrls]);
+      if (validUrls.length > 0) {
+        setImages((prev) => [...prev, ...validUrls]);
+      }
       if (fileInputRef.current) {
         fileInputRef.current.value = '';
       }
@@ -173,6 +180,7 @@ export const PublicationEditorModal: React.FC<PublicationEditorModalProps> = ({
       setErrorMessage('Hubo un error al procesar y subir las imágenes. Intenta nuevamente.');
     } finally {
       setIsCompressing(false);
+      setUploadProgress(null);
     }
   };
 
@@ -621,8 +629,18 @@ export const PublicationEditorModal: React.FC<PublicationEditorModalProps> = ({
                   disabled={isCompressing}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#5C3218] hover:bg-[#472611] text-white text-xs font-bold shadow-2xs transition-all cursor-pointer disabled:opacity-50"
                 >
-                  <Upload className="w-3.5 h-3.5" />
-                  <span>{isCompressing ? 'Optimizando...' : 'Subir Fotos'}</span>
+                  {isCompressing ? (
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Upload className="w-3.5 h-3.5" />
+                  )}
+                  <span>
+                    {isCompressing && uploadProgress
+                      ? `Subiendo ${uploadProgress.current} de ${uploadProgress.total}...`
+                      : isCompressing
+                      ? 'Procesando...'
+                      : 'Subir Fotos'}
+                  </span>
                 </button>
 
               </div>

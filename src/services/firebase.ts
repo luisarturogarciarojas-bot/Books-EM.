@@ -9,6 +9,9 @@ import {
   deleteDoc,
   updateDoc,
   getDocs,
+  getDoc,
+  query,
+  limit,
   writeBatch,
   Unsubscribe,
   Firestore,
@@ -355,8 +358,27 @@ export async function saveCatalogsToFirestore(catalogs: string[]): Promise<void>
 }
 
 /**
+ * Checks Firestore status and whether daily read quota is available or exceeded.
+ */
+export async function checkFirestoreConnection(): Promise<{ connected: boolean; quotaExceeded: boolean; error?: string }> {
+  try {
+    const q = query(collection(db, BOOKS_COLLECTION), limit(1));
+    await getDocs(q);
+    return { connected: true, quotaExceeded: false };
+  } catch (err) {
+    const quotaExceeded = isQuotaExceededError(err);
+    const msg = err instanceof Error ? err.message : String(err);
+    return {
+      connected: !quotaExceeded,
+      quotaExceeded,
+      error: msg,
+    };
+  }
+}
+
+/**
  * Initial Seeding: if Firestore collections are empty, populate them with the initial catalogue.
- * Uses localStorage cache flag to avoid repeating queries on every single browser reload.
+ * Uses localStorage cache flag and limit(1) to avoid burning quota on every reload.
  */
 export async function seedFirestoreIfEmpty(
   initialBooks: Book[],
@@ -368,8 +390,9 @@ export async function seedFirestoreIfEmpty(
       return;
     }
 
-    const booksRef = collection(db, BOOKS_COLLECTION);
-    const snap = await getDocs(booksRef);
+    // Use limit(1) so we only perform 1 single read unit instead of reading all documents
+    const q = query(collection(db, BOOKS_COLLECTION), limit(1));
+    const snap = await getDocs(q);
 
     if (snap.empty && initialBooks.length > 0) {
       console.log('Poblando catálogo inicial en Firestore...');
@@ -385,15 +408,15 @@ export async function seedFirestoreIfEmpty(
 
     // Seed settings if missing
     const settingsDocRef = doc(db, 'settings', SETTINGS_DOC_ID);
-    const settingsSnap = await getDocs(collection(db, 'settings'));
-    if (settingsSnap.empty) {
+    const settingsSnap = await getDoc(settingsDocRef);
+    if (!settingsSnap.exists()) {
       await setDoc(settingsDocRef, sanitizeForFirestore({ ...initialSettings, updatedAt: Date.now() }));
     }
 
     // Seed catalogs if missing
-    const catalogsSnap = await getDocs(collection(db, 'catalogs'));
-    if (catalogsSnap.empty) {
-      const catalogsDocRef = doc(db, 'catalogs', CATALOGS_DOC_ID);
+    const catalogsDocRef = doc(db, 'catalogs', CATALOGS_DOC_ID);
+    const catalogsSnap = await getDoc(catalogsDocRef);
+    if (!catalogsSnap.exists()) {
       await setDoc(catalogsDocRef, { items: initialCatalogs, updatedAt: Date.now() });
     }
 

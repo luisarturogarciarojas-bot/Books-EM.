@@ -16,6 +16,7 @@ import {
   saveCatalogsToFirestore,
   seedFirestoreIfEmpty,
   isQuotaExceededError,
+  checkFirestoreConnection,
 } from '../services/firebase';
 
 const BOOKS_STORAGE_KEY = 'books_em_catalog_v1';
@@ -47,7 +48,9 @@ export function mergeBooksProtectingImages(existingList: Book[], incomingList: B
     if (b && b.id) existingMap.set(b.id, b);
   }
 
-  return incomingList.map((incoming) => {
+  const incomingIds = new Set<string>();
+  const mergedFromIncoming = incomingList.map((incoming) => {
+    incomingIds.add(incoming.id);
     const existing = existingMap.get(incoming.id);
     if (!existing) return incoming;
 
@@ -70,6 +73,13 @@ export function mergeBooksProtectingImages(existingList: Book[], incomingList: B
       images: protectedImages.length > 0 ? protectedImages : [protectedCover],
     };
   });
+
+  // IMMUTABLE PRESERVATION RULE:
+  // If existingList has books not present in incomingList (e.g. added locally in this device or during quota period),
+  // NEVER drop them! Include them so they are permanently preserved.
+  const localOnlyBooks = existingList.filter((b) => b && b.id && !incomingIds.has(b.id));
+
+  return [...localOnlyBooks, ...mergedFromIncoming];
 }
 
 /**
@@ -266,8 +276,21 @@ export function useBooksStore() {
       const res = await fetch('/api/books');
       if (res.ok) {
         const serverBooks = await res.json();
-        if (Array.isArray(serverBooks) && serverBooks.length > 0) {
-          setBooks((prev) => mergeBooksProtectingImages(prev, serverBooks));
+        if (Array.isArray(serverBooks)) {
+          setBooks((prev) => {
+            const merged = mergeBooksProtectingImages(prev, serverBooks);
+            // Auto-sync safeguard: If client has publications that the server lacks, push them to /api/books/sync
+            const serverIds = new Set(serverBooks.map((b: Book) => b.id));
+            const hasLocalOnly = prev.some((b) => b && b.id && !serverIds.has(b.id));
+            if (hasLocalOnly && merged.length > serverBooks.length) {
+              fetch('/api/books/sync', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ books: merged }),
+              }).catch(() => {});
+            }
+            return merged;
+          });
         }
       }
     } catch {
@@ -275,6 +298,16 @@ export function useBooksStore() {
     } finally {
       isSyncingRef.current = false;
     }
+  }, []);
+
+  const checkFirebaseConnection = useCallback(async () => {
+    const result = await checkFirestoreConnection();
+    setIsFirebaseConnected(result.connected);
+    setIsQuotaExceeded(result.quotaExceeded);
+    if (result.connected) {
+      fetchServerBooks();
+    }
+    return result;
   }, []);
 
   const fetchServerSettings = useCallback(async () => {
@@ -771,7 +804,8 @@ export function useBooksStore() {
     bcvRates,
     isFirebaseConnected,
     isQuotaExceeded,
-    quotaUpgradeUrl: 'https://console.firebase.google.com/project/gen-lang-client-0577752550/firestore/databases/ai-studio-booksem-8d96eb7e-6b7d-4ce4-bccf-d684b910b08c/data?openUpgradeDialog=true',
+    checkFirebaseConnection,
+    quotaUpgradeUrl: 'https://console.firebase.google.com/project/gen-lang-client-0438499330/firestore/databases/ai-studio-remixbooksem-055254c5-b61f-4caa-9a9e-2de773909b0e/data',
     refreshBcvRates: () => syncBcvRates(true).then((rates) => {
       setBcvRates(rates);
       return rates;

@@ -64,6 +64,7 @@ export default function App() {
     logoutAdmin,
     isFirebaseConnected,
     isQuotaExceeded,
+    checkFirebaseConnection,
     quotaUpgradeUrl,
   } = useBooksStore();
 
@@ -156,6 +157,7 @@ export default function App() {
           isFirebaseConnected={isFirebaseConnected}
           isQuotaExceeded={isQuotaExceeded}
           quotaUpgradeUrl={quotaUpgradeUrl}
+          onCheckFirebaseConnection={checkFirebaseConnection}
         />
       </React.Suspense>
     );

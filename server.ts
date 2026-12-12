@@ -83,18 +83,29 @@ function readJsonFile<T>(filePath: string, fallback: T): T {
   return fallback;
 }
 
-// Helper to safely write JSON file
+const PERMANENT_BACKUP_FILE = path.join(DATA_DIR, 'books_permanent_backup.json');
+
+// Helper to safely write JSON file with atomic rename and auto-backup
 function writeJsonFile<T>(filePath: string, data: T): void {
   try {
     const tempPath = `${filePath}.tmp`;
     fs.writeFileSync(tempPath, JSON.stringify(data, null, 2), 'utf-8');
     fs.renameSync(tempPath, filePath);
+
+    // Auto-mirror to permanent backup if books file
+    if (filePath === BOOKS_FILE) {
+      try {
+        const backupTemp = `${PERMANENT_BACKUP_FILE}.tmp`;
+        fs.writeFileSync(backupTemp, JSON.stringify(data, null, 2), 'utf-8');
+        fs.renameSync(backupTemp, PERMANENT_BACKUP_FILE);
+      } catch (backupErr) {
+        console.warn('Warning updating permanent backup:', backupErr);
+      }
+    }
   } catch (err) {
     console.error(`Error writing ${filePath}:`, err);
   }
 }
-
-const PERMANENT_BACKUP_FILE = path.join(DATA_DIR, 'books_permanent_backup.json');
 
 // Initialize files if they don't exist
 if (!fs.existsSync(BOOKS_FILE)) {
@@ -199,7 +210,62 @@ async function startServer() {
 
     const updatedBooks = [newBook, ...books.filter((b) => b.id !== newBook.id)];
     writeJsonFile(BOOKS_FILE, updatedBooks);
+    writeJsonFile(PERMANENT_BACKUP_FILE, updatedBooks);
     res.status(201).json(newBook);
+  });
+
+  // Batch sync endpoint: Merges client-side publications with server catalog without losing books
+  app.post('/api/books/sync', (req: Request, res: Response) => {
+    const incoming = Array.isArray(req.body) ? req.body : req.body?.books;
+    if (!Array.isArray(incoming) || incoming.length === 0) {
+      const current = readJsonFile<Book[]>(BOOKS_FILE, INITIAL_BOOKS);
+      res.json(current);
+      return;
+    }
+
+    const currentBooks = readJsonFile<Book[]>(BOOKS_FILE, INITIAL_BOOKS);
+    const bookMap = new Map<string, Book>();
+    for (const b of currentBooks) {
+      if (b && b.id) bookMap.set(b.id, b);
+    }
+
+    for (const incomingBook of incoming) {
+      if (!incomingBook || !incomingBook.id) continue;
+      const existing = bookMap.get(incomingBook.id);
+      
+      const rawImages = Array.isArray(incomingBook.images) && incomingBook.images.length > 0
+        ? incomingBook.images.filter(Boolean)
+        : (incomingBook.coverUrl ? [incomingBook.coverUrl] : []);
+
+      const convertedImages = rawImages.map((img: string) => saveBase64Image(img, 'portada'));
+      const existingImages = existing?.images && existing.images.length > 0 ? existing.images : [];
+      const finalImages = convertedImages.length > 0 ? convertedImages : existingImages;
+      const finalCover = finalImages[0] || (incomingBook.coverUrl ? saveBase64Image(incomingBook.coverUrl, 'portada') : existing?.coverUrl) || '';
+
+      const merged: Book = {
+        ...(existing || {}),
+        ...incomingBook,
+        id: incomingBook.id,
+        title: incomingBook.title || existing?.title || 'Sin Título',
+        author: incomingBook.author || existing?.author || 'Autor Desconocido',
+        genre: incomingBook.genre || existing?.genre || 'General',
+        price: Number(incomingBook.price) || existing?.price || 0,
+        currency: incomingBook.currency || existing?.currency || 'USD',
+        status: incomingBook.status || existing?.status || 'disponible',
+        featured: Boolean(incomingBook.featured),
+        coverUrl: finalCover,
+        images: finalImages.length > 0 ? finalImages : (finalCover ? [finalCover] : []),
+        createdAt: incomingBook.createdAt || existing?.createdAt || Date.now(),
+      };
+
+      bookMap.set(incomingBook.id, merged);
+    }
+
+    const unifiedList = Array.from(bookMap.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+    writeJsonFile(BOOKS_FILE, unifiedList);
+    writeJsonFile(PERMANENT_BACKUP_FILE, unifiedList);
+    console.log(`[Server] Sincronización batch completada. Total publicaciones: ${unifiedList.length}`);
+    res.json(unifiedList);
   });
 
   // Helper for safe book updating with field preservation and image conversion
